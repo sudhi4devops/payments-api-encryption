@@ -46,7 +46,7 @@ jobs:
       - run: ./scripts/gen-certs.sh
       - name: Start API with mTLS
         run: nohup ./scripts/run-mtls.sh > api.log 2>&1 &
-      - name: With cert OK, without cert refused, TLS 1.1 refused
+      - name: With cert OK, without cert refused, old TLS refused
         run: ./scripts/mtls-smoke-test.sh
       - if: failure()
         run: cat api.log

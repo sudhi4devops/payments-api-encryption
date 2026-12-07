@@ -21,10 +21,10 @@ if curl -sS --cacert "$CERTS/ca.crt" "$URL/health" 2>/dev/null; then
 fi
 echo "refused as expected"
 
-echo "== TLS 1.1 (must be refused)"
+echo "== TLS 1.1 (must be refused)"  # crypto-inventory: ignore - negative test
 if curl -sS --cacert "$CERTS/ca.crt" --cert "$CERTS/client.crt" --key "$CERTS/client.key" \
-     --tlsv1.1 --tls-max 1.1 "$URL/health" 2>/dev/null; then
-  echo "FAIL: TLS 1.1 accepted" >&2
+     --tlsv1.1 --tls-max 1.1 "$URL/health" 2>/dev/null; then  # crypto-inventory: ignore
+  echo "FAIL: TLS 1.1 accepted" >&2  # crypto-inventory: ignore
   exit 1
 fi
 echo "refused as expected"
