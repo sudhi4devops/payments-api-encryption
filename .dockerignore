@@ -1,0 +1,6 @@
+.git
+.github
+tests
+certs
+**/__pycache__
+*.md
