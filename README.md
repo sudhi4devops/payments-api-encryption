@@ -35,6 +35,7 @@ flowchart LR
 | **PAN and IBAN redaction** at the logger, before any handler or SIEM sees the text | `payments/masking.py` | 3.3, 10.3 |
 | **Tamper-evident audit trail**: each entry carries the HMAC of the previous one; edits or deletions are detected | `payments/audit.py`, `GET /v1/audit/verify` | 10.2, 10.3 |
 | **Idempotency keys**: a retried payment is never charged twice; key reuse with a different body returns 409 | `POST /v1/payments` | – |
+| **Rate limiting**: `POST /v1/payments` is limited per `X-Client-Id` (default 30/min, `PAYMENTS_RATE_LIMIT_PER_MINUTE`); over the limit returns 429 with `Retry-After` | `payments/ratelimit.py` | 6.4 |
 | **Masked responses**: only token, last 4 digits and masked IBAN leave the service | `PaymentView` | 3.4 |
 | Hardened container: non-root, no certificates or secrets baked in | `Dockerfile` | 2.2 |
 | Secure SDLC: SAST, dependency audit, image scan, secret scan, 90% coverage gate | `.github/workflows/ci.yml` | 6.2, 6.3, 11.3 |
@@ -58,7 +59,7 @@ with no change to stored data.
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/v1/payments` | Requires an `Idempotency-Key` (UUID) header; validates amount, ISO currency, Luhn, IBAN mod-97 |
+| POST | `/v1/payments` | Requires an `Idempotency-Key` (UUID) header; validates amount, ISO currency, Luhn, IBAN mod-97; 429 + `Retry-After` when a client exceeds its per-minute limit |
 | GET | `/v1/payments/{id}` | Masked view; the read is audited |
 | POST | `/v1/admin/rotate-kek` | Rotate the KEK and re-wrap all data keys (demo provider) |
 | GET | `/v1/audit/verify` | Re-computes the hash chain |
@@ -67,7 +68,7 @@ with no change to stored data.
 
 ```bash
 pip install -r requirements-dev.txt
-pytest                                   # 28 tests, 98% coverage
+pytest                                   # 31 tests, 98% coverage
 
 ./scripts/gen-certs.sh                   # private CA + server/client certs
 ./scripts/run-mtls.sh &                  # API on https://localhost:8443 with mTLS
@@ -80,6 +81,7 @@ curl --cacert certs/ca.crt --cert certs/client.crt --key certs/client.key \
 ```
 
 Production: set `KEY_VAULT_URL` and `KEK_NAME`, and the service switches to the Key Vault provider.
+Set `PAYMENTS_RATE_LIMIT_PER_MINUTE` to change the per-client limit on payment creation (default 30).
 
 > Test card `4111 1111 1111 1111` and IBAN `QA58DOHB00001234567890ABCDEFG` are public test values.
 

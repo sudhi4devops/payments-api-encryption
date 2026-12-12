@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from payments.app import Service, create_app
+from payments.ratelimit import RateLimiter
 
 QA_IBAN = "QA58DOHB00001234567890ABCDEFG"
 BODY = {
@@ -102,3 +103,48 @@ def test_logs_never_contain_pan(client, caplog):
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "authorized" in text
     assert "4111111111111111" not in text and "[PAN ****1111]" in text
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def post_as(client, client_id):
+    return client.post(
+        "/v1/payments",
+        json=BODY,
+        headers={"Idempotency-Key": str(uuid.uuid4()), "X-Client-Id": client_id},
+    )
+
+
+def test_rate_limit_returns_429_with_retry_after_then_resets():
+    clock = FakeClock()
+    client = TestClient(create_app(Service(rate_limiter=RateLimiter(3, clock=clock))))
+    for _ in range(3):
+        assert post_as(client, "bot").status_code == 201
+    clock.now += 20
+    r = post_as(client, "bot")
+    assert r.status_code == 429
+    assert r.headers["Retry-After"] == "40"
+    assert len(client.app.state.svc.payments) == 3
+
+    assert post_as(client, "other-client").status_code == 201  # limits are per client
+
+    clock.now += 40  # first three requests have left the one-minute window
+    assert post_as(client, "bot").status_code == 201
+
+
+def test_rate_limit_configurable_from_env(monkeypatch):
+    monkeypatch.setenv("PAYMENTS_RATE_LIMIT_PER_MINUTE", "1")
+    client = TestClient(create_app(Service()))
+    assert post_as(client, "c1").status_code == 201
+    assert post_as(client, "c1").status_code == 429
+
+
+def test_rate_limiter_rejects_invalid_limit():
+    with pytest.raises(ValueError):
+        RateLimiter(0)
