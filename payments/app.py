@@ -17,6 +17,7 @@ from payments.crypto.envelope import FieldEncryptor
 from payments.crypto.keys import AzureKeyVaultKeyProvider, KeyProvider, LocalKeyProvider
 from payments.masking import RedactingFilter
 from payments.models import CardView, PaymentRequest, PaymentView
+from payments.ratelimit import RateLimiter
 from payments.tokenization import TokenVault
 
 log = logging.getLogger("payments")
@@ -34,9 +35,14 @@ def build_key_provider() -> KeyProvider:
     return LocalKeyProvider()
 
 
+def default_rate_limit() -> int:
+    return int(os.getenv("PAYMENTS_RATE_LIMIT_PER_MINUTE", "30"))
+
+
 class Service:
-    def __init__(self, keys: KeyProvider | None = None) -> None:
+    def __init__(self, keys: KeyProvider | None = None, rate_limiter: RateLimiter | None = None) -> None:
         self.keys = keys or build_key_provider()
+        self.rate_limiter = rate_limiter or RateLimiter(default_rate_limit())
         self.enc = FieldEncryptor(self.keys)
         self.vault = TokenVault(self.enc, os.urandom(32))
         self.audit = AuditLog(os.urandom(32))
@@ -83,6 +89,11 @@ def create_app(service: Service | None = None) -> FastAPI:
         idempotency_key: str = Header(alias="Idempotency-Key"),
         client_id: str = Header(default="unknown", alias="X-Client-Id"),
     ) -> PaymentView:
+        retry_after = svc.rate_limiter.check(client_id)
+        if retry_after:
+            log.warning("rate limit exceeded for client %s", client_id)
+            raise HTTPException(429, "too many payment requests", headers={"Retry-After": str(retry_after)})
+
         try:
             uuid.UUID(idempotency_key)
         except ValueError:
