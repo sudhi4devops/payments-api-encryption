@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 import pytest
@@ -102,3 +103,41 @@ def test_logs_never_contain_pan(client, caplog):
     text = "\n".join(r.getMessage() for r in caplog.records)
     assert "authorized" in text
     assert "4111111111111111" not in text and "[PAN ****1111]" in text
+
+
+def test_request_id_is_echoed_and_logged_without_pan(client, caplog):
+    with caplog.at_level("INFO", logger="payments"):
+        r = client.post(
+            "/v1/payments",
+            json=BODY,
+            headers={"Idempotency-Key": str(uuid.uuid4()), "X-Request-ID": "trace-abc.123"},
+        )
+    assert r.headers["X-Request-ID"] == "trace-abc.123"
+    records = [rec for rec in caplog.records if "authorized" in rec.getMessage()]
+    assert records and all(rec.request_id == "trace-abc.123" for rec in records)
+    formatted = "\n".join(h.format(rec) for rec in records for h in logging.getLogger("payments").handlers)
+    assert '"request_id":"trace-abc.123"' in formatted
+    assert "4111111111111111" not in formatted and "[PAN ****1111]" in formatted
+    assert QA_IBAN not in formatted
+
+
+def test_request_id_generated_when_missing(client, caplog):
+    with caplog.at_level("INFO", logger="payments"):
+        r = post(client)
+    rid = r.headers["X-Request-ID"]
+    assert uuid.UUID(rid)
+    assert any(getattr(rec, "request_id", None) == rid for rec in caplog.records)
+
+
+@pytest.mark.parametrize("bad", ['x"}{"evil":1', "a" * 200, "has space", ""])
+def test_unsafe_request_id_is_replaced(client, bad):
+    r = client.get("/health", headers={"X-Request-ID": bad})
+    assert r.headers["X-Request-ID"] != bad
+    assert uuid.UUID(r.headers["X-Request-ID"])
+
+
+def test_request_id_does_not_leak_between_requests(client):
+    from payments.request_context import NO_REQUEST, current_request_id
+
+    client.get("/health", headers={"X-Request-ID": "one"})
+    assert current_request_id() == NO_REQUEST

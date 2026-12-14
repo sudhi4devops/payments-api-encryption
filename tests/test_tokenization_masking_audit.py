@@ -83,3 +83,17 @@ def test_audit_chain_detects_tampering():
 
     deleted = log.entries[:1] + log.entries[2:]
     assert log.verify(deleted)[0] is False
+
+
+def test_request_id_filter_stamps_records():
+    from payments.request_context import RequestIdFilter, request_id_var
+
+    token = request_id_var.set("req-42")
+    try:
+        record = logging.LogRecord("x", logging.INFO, __file__, 1, "card %s", (VISA,), None)
+        RedactingFilter().filter(record)
+        RequestIdFilter().filter(record)
+    finally:
+        request_id_var.reset(token)
+    assert record.request_id == "req-42"
+    assert VISA not in record.getMessage()
