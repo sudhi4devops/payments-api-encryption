@@ -33,6 +33,7 @@ flowchart LR
 | **Crypto agility**: algorithm and key version stored in every envelope | `Envelope` format | 12.3.3 |
 | **Mutual TLS**: no client certificate means no TLS handshake; TLS 1.1 refused | `scripts/run-mtls.sh`, CI `mtls` job | 4.2 |
 | **PAN and IBAN redaction** at the logger, before any handler or SIEM sees the text | `payments/masking.py` | 3.3, 10.3 |
+| **Request ID on every log line**: `X-Request-ID` is accepted or generated, echoed back and logged; IDs that look like a PAN/IBAN or could inject JSON are replaced | `payments/request_context.py` | 10.2, 10.3 |
 | **Tamper-evident audit trail**: each entry carries the HMAC of the previous one; edits or deletions are detected | `payments/audit.py`, `GET /v1/audit/verify` | 10.2, 10.3 |
 | **Idempotency keys**: a retried payment is never charged twice; key reuse with a different body returns 409 | `POST /v1/payments` | – |
 | **Masked responses**: only token, last 4 digits and masked IBAN leave the service | `PaymentView` | 3.4 |

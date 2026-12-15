@@ -17,12 +17,19 @@ from payments.crypto.envelope import FieldEncryptor
 from payments.crypto.keys import AzureKeyVaultKeyProvider, KeyProvider, LocalKeyProvider
 from payments.masking import RedactingFilter
 from payments.models import CardView, PaymentRequest, PaymentView
+from payments.request_context import HEADER as REQUEST_ID_HEADER
+from payments.request_context import RequestIdFilter, accept_or_generate, request_id_var
 from payments.tokenization import TokenVault
 
 log = logging.getLogger("payments")
+log.addFilter(RequestIdFilter())  # every record carries the request ID of the request that logged it
 log.addFilter(RedactingFilter())  # on the logger, so every handler only ever sees redacted text
 handler = logging.StreamHandler()
-handler.setFormatter(logging.Formatter('{"time":"%(asctime)s","level":"%(levelname)s","msg":"%(message)s"}'))
+handler.setFormatter(
+    logging.Formatter(
+        '{"time":"%(asctime)s","level":"%(levelname)s","request_id":"%(request_id)s","msg":"%(message)s"}'
+    )
+)
 log.addHandler(handler)
 log.setLevel(logging.INFO)
 
@@ -65,11 +72,16 @@ def create_app(service: Service | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        request_id = accept_or_generate(request.headers.get(REQUEST_ID_HEADER))
+        token = request_id_var.set(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
         response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Request-ID"] = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+        response.headers[REQUEST_ID_HEADER] = request_id
         return response
 
     @app.get("/health")
